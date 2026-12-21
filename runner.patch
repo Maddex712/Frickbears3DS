@@ -1,0 +1,389 @@
+diff --git a/src/platform/sdl/GameMenu.cpp b/src/platform/sdl/GameMenu.cpp
+index c365a22..48717e6 100644
+--- a/src/platform/sdl/GameMenu.cpp
++++ b/src/platform/sdl/GameMenu.cpp
+@@ -324,6 +324,9 @@ void GameMenu::show(Runner& rt, int byController) {
+     input->touchPad.releaseAll(rt);
+     for (bool& u : input->fingerUsed) u = false;
+     rt.input.mouseButton(0, false);
++#ifdef __ANDROID__
++    rt.input.clear();  // A release consumed by the native pause view cannot reach the game.
++#endif
+     native = targetShowMenu(menuJson(*this, *input));
+     fprintf(stderr, "[menu] open%s\n", native ? " (native)" : "");
+ }
+diff --git a/src/platform/sdl/HostInput.cpp b/src/platform/sdl/HostInput.cpp
+index d1e38d4..5139595 100644
+--- a/src/platform/sdl/HostInput.cpp
++++ b/src/platform/sdl/HostInput.cpp
+@@ -185,6 +185,7 @@ void HostInput::handleEvent(const SDL_Event& e, Runner& rt, SdlPlatform& platfor
+                 rt.input.mouseLatchDX += e.motion.xrel;
+                 rt.input.mouseLatchDY += e.motion.yrel;
+             }
++            vmActive = true; vmX = sx; vmY = sy;
+             rt.gfx->screenToWindow(sx, sy, rt.input.mouseX, rt.input.mouseY);
+             if (e.type != SDL_MOUSEMOTION) {
+                 int b = e.button.button == SDL_BUTTON_LEFT ? 0 : (e.button.button == SDL_BUTTON_RIGHT ? 1 : 2);
+diff --git a/src/platform/sdl/Main.cpp b/src/platform/sdl/Main.cpp
+index 40ad997..b2533d1 100644
+--- a/src/platform/sdl/Main.cpp
++++ b/src/platform/sdl/Main.cpp
+@@ -24,16 +24,25 @@
+ #include "runtime/Audio.h"
+ #include "runtime/Graphics.h"
+ #include "runtime/Runner.h"
++#include "runtime/ThorDeck.h"
+ #include "util/Fs.h"
+ 
+ using namespace gm;
+ using namespace gm::host;
++#ifdef __ANDROID__
++namespace gm::host { void updateThorDeck(const char*); void sendThorFrame(); }
++#endif
+ 
+ namespace {
+ 
+ void audioCallback(void* user, Uint8* stream, int len) {
+     auto* audio = static_cast<Audio*>(user);
+     audio->mix(reinterpret_cast<float*>(stream), len / static_cast<int>(sizeof(float) * 2));
++#ifdef __ANDROID__
++    float scale=thor::volume.load()*.01f;
++    if (scale!=1.f) for (int i=0;i<len/int(sizeof(float));++i)
++        reinterpret_cast<float*>(stream)[i]*=scale;
++#endif
+ }
+ 
+ std::string gameNameOf(const DataWin& dw) { return dw.gen.name.empty() ? "game" : std::string(dw.gen.name); }
+@@ -349,6 +358,9 @@ int runOnce(int argc, char** argv) {
+     double fpsTimer = frameStart;
+     int fpsFrames = 0;
+     long frame = 0;
++#ifdef __ANDROID__
++    int deckRoom = -1;
++#endif
+     // game_change(dir, params): the game in `dir` (relative to this game's folder) replaces this
+     // one; "-game <file>" in the parameters names its data file (a multi-chapter game's launcher).
+     std::string exitError;  // shown once SDL is shut down (the Switch console can't share the screen)
+@@ -439,11 +451,21 @@ int runOnce(int argc, char** argv) {
+         input.update(*rt, platform, opt);
+         dev.beforeStep(*rt, input.buttons, *dw, opt, frame);
+ 
++#ifdef __ANDROID__
++        if (rt->gfx) rt->gfx->presentLinear=thor::smooth.load();
++#endif
+         double tStep0 = platform.now();
+         if (!rt->step()) {
+             if (!rt->gameChangeRequested || !changeGame()) break;
+             continue;
+         }
++#ifdef __ANDROID__
++        if (deckRoom != rt->room && static_cast<size_t>(rt->room) < dw->rooms.size()) {
++            deckRoom = rt->room;
++            updateThorDeck(std::string(dw->rooms[deckRoom].name).c_str());
++        }
++        if (thor::pending) sendThorFrame();
++#endif
+         double tStep = platform.now() - tStep0;
+         frame++;
+         if (opt.stats && frame % 60 == 0)
+diff --git a/src/platform/sdl/SdlPlatform.cpp b/src/platform/sdl/SdlPlatform.cpp
+index dd75565..fd6d37e 100644
+--- a/src/platform/sdl/SdlPlatform.cpp
++++ b/src/platform/sdl/SdlPlatform.cpp
+@@ -99,6 +99,9 @@ template <typename F> static F* newerSdl(F* fn, const char*) { return fn; }
+ #endif
+ 
+ bool SdlPlatform::hasFocus() const {
++#if defined(__linux__) && !defined(__ANDROID__)
++    if (getenv("THOR_TEST") && !strcmp(SDL_GetCurrentVideoDriver(),"offscreen")) return true;
++#endif
+     return !window || fixedWindow || (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+ }
+ 
+diff --git a/src/platform/sdl/TargetMobile.cpp b/src/platform/sdl/TargetMobile.cpp
+index 670b450..c6f7566 100644
+--- a/src/platform/sdl/TargetMobile.cpp
++++ b/src/platform/sdl/TargetMobile.cpp
+@@ -14,6 +14,7 @@
+ #include <cstdio>
+ 
+ #include "platform/sdl/Host.h"
++#include "runtime/ThorDeck.h"
+ #include "platform/sdl/Target.h"
+ #include "util/Fs.h"
+ 
+@@ -55,12 +56,8 @@ const TargetInfo& target() {
+ namespace {
+ 
+ #ifdef __ANDROID__
+-const char* const kSharedRoot = "/storage/emulated/0/gmrunner";
+-
+-// The shared folder when the app may use it (All files access), else the app's own folder.
++// Keep this player's log and state inside its own sandbox.
+ std::string gamesRoot() {
+-    makeDirs(kSharedRoot);
+-    if (access(kSharedRoot, R_OK | W_OK) == 0) return kSharedRoot;
+     const char* own = SDL_AndroidGetExternalStoragePath();
+     return own ? own : ".";
+ }
+@@ -109,13 +106,7 @@ std::vector<std::string> targetGameList() {
+ 
+ std::vector<std::string> targetPickerHelp() {
+ #ifdef __ANDROID__
+-    std::string root = gamesRoot();
+-    if (root != kSharedRoot)
+-        return {"gmrunner needs All files access to read games from the gmrunner folder on internal storage. "
+-                "Allow it in Settings > Apps > gmrunner, then come back.",
+-                "Or copy each game's folder (the one with data.win) into:", root, "Tap to look again."};
+-    return {"Copy each game's folder (the one with data.win) into the gmrunner folder on internal storage:", root,
+-            "Tap to look again."};
++    return {"Install the game in this app's Game folder.", gamesRoot()};
+ #else
+     return {"Open the Files app, go to On My iPhone (or iPad) > gmRunner, and copy each game's folder "
+             "(the one with data.win) there.",
+@@ -152,6 +143,50 @@ void targetGameChanged() {}
+ #ifdef __ANDROID__
+ void targetWindowCreated(SDL_Window*) {}
+ 
++extern "C" JNIEXPORT void JNICALL Java_org_gmrunner_app_GameActivity_nativePanel(JNIEnv*, jclass, jint w, jint mode) {
++    thor::shown=mode;
++    thor::width=w;
++    if (!w) ++thor::epoch;
++}
++
++extern "C" JNIEXPORT void JNICALL Java_org_gmrunner_app_GameActivity_nativeOptions(JNIEnv*, jclass, jint gain, jboolean linear) {
++    thor::volume=gain;
++    thor::smooth=linear;
++}
++
++void sendThorFrame() {
++    using namespace thor;
++    pending=false;
++    auto* env=static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
++    auto activity=static_cast<jobject>(SDL_AndroidGetActivity());
++    if (!env || !activity) return;
++    jclass cls=env->GetObjectClass(activity);
++    jmethodID callback=env->GetMethodID(cls,"pushFrame","(Ljava/nio/ByteBuffer;[I)V");
++    auto data=hit[0]?env->NewDirectByteBuffer(pixels.data(),pixels.size()):nullptr;
++    jintArray layout=env->NewIntArray(hit.size());
++    if (callback && layout) {
++        env->SetIntArrayRegion(layout,0,hit.size(),hit.data());
++        env->CallVoidMethod(activity,callback,data,layout);
++    }
++    if (data) env->DeleteLocalRef(data);
++    if (layout) env->DeleteLocalRef(layout);
++    env->DeleteLocalRef(cls);
++    env->DeleteLocalRef(activity);
++}
++
++void updateThorDeck(const char* room) {
++    auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
++    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
++    if (!env || !activity) return;
++    jclass cls = env->GetObjectClass(activity);
++    jmethodID callback = env->GetMethodID(cls, "changeRoom", "(Ljava/lang/String;)V");
++    jstring text = env->NewStringUTF(room);
++    if (callback && text) env->CallVoidMethod(activity, callback, text);
++    if (text) env->DeleteLocalRef(text);
++    env->DeleteLocalRef(cls);
++    env->DeleteLocalRef(activity);
++}
++
+ // GameActivity.safeInsets(): the display cutout and system bars, in the surface's pixels.
+ void targetSafeArea(SDL_Window*, double inset[4]) {
+     inset[0] = inset[1] = inset[2] = inset[3] = 0;
+diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
+index 2641102..5e97550 100644
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -52,7 +52,7 @@ void main() {
+ )";
+ 
+ static const char* kDefaultFS = R"(
+-precision mediump float;
++precision highp float;
+ varying vec2 v_vTexcoord;
+ varying vec4 v_vColour;
+ uniform sampler2D gm_BaseTexture;
+@@ -294,6 +294,15 @@ void Renderer::ensureDepthBuffer() {
+ 
+ void Renderer::applyDepthState() {
+     if (!enabled_) return;
++    // The physical display only receives the completed 2D backbuffer and cursor.
++    // Its EGL depth attachment is undefined after swap and is not game state.
++    if (target_ < 0) {
++        Disable(DEPTH_TEST);
++        Disable(STENCIL_TEST);
++        Disable(CULL_FACE);
++        DepthMask(FALSE_);
++        return;
++    }
+     if (depthTest_ || depthWrite_ || stencil_.enabled) ensureDepthBuffer();
+     if (stencil_.enabled && packedDepthStencil_ && target_ >= 0) {
+         static const GLenum funcs[9] = {ALWAYS, NEVER, LESS, EQUAL, LEQUAL, GREATER, NOTEQUAL, GEQUAL, ALWAYS};
+@@ -727,7 +736,10 @@ std::string Renderer::adaptSource(const std::string& original, bool fragment) co
+         if (derivatives_ && usesDerivatives && extensions.find("GL_OES_standard_derivatives") == std::string::npos)
+             extensions += "#extension GL_OES_standard_derivatives : enable\n";
+         std::string out = version + extensions;
+-        if (fragment && src.find("precision ") == std::string::npos) out += "precision mediump float;\n";
++        if (fragment && src.find("precision ") == std::string::npos) out += "precision highp float;\n";
++        // Match desktop arithmetic for fullscreen effects on Adreno.
++        for (size_t at = 0; (at = body.find("precision mediump float", at)) != std::string::npos;)
++            body.replace(at, 23, "precision highp float");
+         return out + body;
+     }
+     // Desktop GLSL 1.20: no precision statements or qualifiers; derivatives are built in (the
+diff --git a/src/runtime/Graphics.cpp b/src/runtime/Graphics.cpp
+index a7afb85..749f850 100644
+--- a/src/runtime/Graphics.cpp
++++ b/src/runtime/Graphics.cpp
+@@ -1,4 +1,6 @@
+ #include "Graphics.h"
++#include "ThorDeck.h"
++#include "util/Png.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -623,6 +625,7 @@ void Graphics::drawSprite(int sprite, double subimg, double x, double y, double
+     int tp = spriteFrame(sprite, subimg);
+     if (tp < 0) return;
+     const Sprite& s = rt_.dw.sprites[sprite];
++    thor::frame.sprite(sprite,s.name,subimg,x,y,a);
+     if (s.nineSlice.enabled) {
+         drawNineSlice(sprite, tp, x, y, s.width * xs, s.height * ys, rot, col, a, false);
+         return;
+@@ -1424,6 +1427,7 @@ double Graphics::stringHeight(const std::string& s, double sep, double w) {
+ 
+ void Graphics::drawText(double x, double y, const std::string& s, double sep, double w, double xs, double ys,
+                         double rot, uint32_t c1, uint32_t, uint32_t, uint32_t, double a) {
++    if (thor::frame.text(font,halign,x,y,a,s)) return;
+     FontRec* f = currentFont();
+     if (!f || !f->live) return;
+     std::vector<std::u32string> lines;
+@@ -1901,6 +1905,7 @@ void Graphics::drawRoomPass() {
+ }
+ 
+ void Graphics::drawFrame() {
++    thor::begin(static_cast<size_t>(rt_.room)<rt_.dw.rooms.size()?rt_.dw.rooms[rt_.room].name:std::string_view{});
+     r_.resetStats();
+     ensureBackbuffer();
+     ensureAppSurface();
+@@ -1982,6 +1987,21 @@ void Graphics::drawFrame() {
+     runDrawEvent(DRAW_GUI_END, true);
+     while (!targetStack_.empty()) surfaceResetTarget();
+     r_.flush();
++    auto renderPanel=[&](){
++#include "ThorDeck.inc"
++    };
++    renderPanel();
++#ifndef __ANDROID__
++    if (std::getenv("THOR_SWEEP") && std::getenv("THOR_SHOTS") && thor::frame.mode &&
++        (","+std::string(std::getenv("THOR_SHOTS"))+",").find(","+std::to_string(rt_.stepCount)+",")!=std::string::npos) {
++        auto initial=thor::frame.w;
++        for (int w:{360,412,480,540,576,640}) {
++            thor::frame.w=w;
++            renderPanel();
++        }
++        thor::frame.w=initial;
++    }
++#endif
+ }
+ 
+ void Graphics::present(int screenW, int screenH) {
+diff --git a/src/runtime/Graphics.h b/src/runtime/Graphics.h
+index 34999c3..5b933a8 100644
+--- a/src/runtime/Graphics.h
++++ b/src/runtime/Graphics.h
+@@ -278,6 +278,7 @@ public:
+     bool pageLoaded(int index) const;
+ 
+ private:
++    int thorTarget_ = -1;
+     struct Glyph {
+         int frame = -1;      // sprite font frame
+         int dataIndex = -1;  // data font glyph
+diff --git a/src/runtime/lib/AudioInputLib.cpp b/src/runtime/lib/AudioInputLib.cpp
+index 93b2471..27e7c22 100644
+--- a/src/runtime/lib/AudioInputLib.cpp
++++ b/src/runtime/lib/AudioInputLib.cpp
+@@ -243,6 +243,12 @@ GMFN(audio_set_master_gain) { A.setMasterGain(D(1)); return Value(); }  // (list
+ GMFN(audio_get_master_gain) { return Value(A.masterGain()); }
+ GMFN(audio_create_stream) { return Value(static_cast<double>(A.createStream(rt.files->readPath(S(0))))); }
+ GMFN(audio_destroy_stream) { A.destroyStream(I(0)); return Value(); }
++GMFN(audio_get_type) {
++    const int s = I(0);
++    if (!A.streamName(s).empty()) return Value(1.0);
++    if (s < 0 || static_cast<size_t>(s) >= rt.dw.sounds.size()) return Value(-1.0);
++    return Value((rt.dw.sounds[s].flags & 3) ? 0.0 : 1.0);
++}
+ GMFN(audio_get_name) {
+     int s = I(0);
+     if (std::string n = A.streamName(s); !n.empty()) return Value(n);
+@@ -431,7 +437,7 @@ void registerAudioBuiltins(Runner& rt) {
+     GMREG(audio_pause_sound); GMREG(audio_resume_sound); GMREG(audio_pause_all); GMREG(audio_resume_all);
+     GMREG(audio_sound_gain); GMREG(audio_sound_get_gain); GMREG(audio_sound_pitch); GMREG(audio_sound_get_pitch);
+     GMREG(audio_sound_get_track_position); GMREG(audio_sound_set_track_position); GMREG(audio_sound_length);
+-    GMREG(audio_master_gain); GMREG(audio_set_master_gain); GMREG(audio_get_master_gain); GMREG(audio_get_name);
++    GMREG(audio_master_gain); GMREG(audio_set_master_gain); GMREG(audio_get_master_gain); GMREG(audio_get_name); GMREG(audio_get_type);
+     GMREG(sound_play); GMREG(sound_loop); GMREG(sound_stop); GMREG(sound_stop_all); GMREG(sound_isplaying);
+     GMREG(sound_volume);
+     GMREG(audio_play_sound_ext); GMREG(audio_create_stream); GMREG(audio_destroy_stream); GMREG(audio_emitter_create); GMREG(audio_emitter_free); GMREG(audio_emitter_exists);
+diff --git a/src/util/Image.cpp b/src/util/Image.cpp
+index c5a4a13..06d2da7 100644
+--- a/src/util/Image.cpp
++++ b/src/util/Image.cpp
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ #include "Image.h"
+ 
+ #include <cstring>
+@@ -108,10 +109,21 @@ static bool headerSize(const uint8_t* d, size_t n, int& w, int& h) {
+     return false;
+ }
+ 
++// Exporters may lowercase the file names while TGIN retains mixed case.
++static std::string externalPath(const std::string& root, std::string file) {
++    auto path = root + "/" + file;
++    if (auto* fp = std::fopen(path.c_str(), "rb")) {
++        std::fclose(fp);
++        return path;
++    }
++    for (char& ch : file) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
++    return root + "/" + file;
++}
++
+ bool textureSize(const Texture& t, int& w, int& h, const std::string& gameDir) {
+     if (t.data) return headerSize(t.data, t.size, w, h);
+     std::vector<uint8_t> head;
+-    return !t.externalFile.empty() && readFile(gameDir + "/" + t.externalFile, head, 0, 24) &&
++    return !t.externalFile.empty() && readFile(externalPath(gameDir, t.externalFile), head, 0, 24) &&
+            headerSize(head.data(), head.size(), w, h);
+ }
+ 
+@@ -120,7 +132,7 @@ bool decodeTexture(const Texture& t, std::vector<uint8_t>& rgba, int& w, int& h,
+     if (!t.data) {
+         // A dynamic texture group's page: the same formats, in a file of its own.
+         std::vector<uint8_t> bytes;
+-        if (t.externalFile.empty() || !readFile(gameDir + "/" + t.externalFile, bytes) || bytes.size() < 12) {
++        if (t.externalFile.empty() || !readFile(externalPath(gameDir, t.externalFile), bytes) || bytes.size() < 12) {
+             error = t.externalFile.empty() ? "texture is stored outside data.win" : "missing " + t.externalFile;
+             return false;
+         }
+diff --git a/src/vm/VM.cpp b/src/vm/VM.cpp
+index 1660d6d..5c5cedd 100644
+--- a/src/vm/VM.cpp
++++ b/src/vm/VM.cpp
+@@ -293,6 +293,13 @@ static Value arith(Op op, const Value& a, const Value& b) {
+     if (a.isString() || b.isString()) {
+         // GameMaker raises an error here; keep going with a best-effort result.
+         if (op == Op::Add) return Value(a.toString() + b.toString());
++        // Numeric month fields in desktop exports can reach subtraction as decimal text.
++        if (op == Op::Sub && a.isString() && b.isNumeric()) {
++            const auto& text = a.str();
++            char* end = nullptr;
++            const double n = std::strtod(text.c_str(), &end);
++            if (!text.empty() && end == text.c_str() + text.size()) return Value(n - b.num());
++        }
+         throw GMLError(std::string("illegal string operation in ") + opName(op));
+     }
+     bool integral = a.isIntegral() && b.isIntegral();
