@@ -1,0 +1,47 @@
+name: Player problem
+description: Report a setup, display, control or gameplay problem on the Thor.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [troubleshooting guide](https://github.com/Maddex712/Frickbears3DS#troubleshooting) first.
+        Reports are public. Leave out game files, saves, device identifiers and personal information.
+  - type: input
+    id: version
+    attributes:
+      label: Player version
+      placeholder: "0.3-test"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Handheld and Android version
+      placeholder: AYN Thor, Android version
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Installation or ZIP import
+        - Title or guard selection
+        - Office or cameras
+        - Minigame or 3D section
+        - Pause menu, settings or saves
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the night or menu and the buttons or touches you used.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened?
+      description: For display problems, describe both screens. A screenshot is helpful if it shows the issue.
+    validations:
+      required: true
