@@ -1,6 +1,6 @@
 # Local setup
 
-For installation on the Thor, follow the [in-app setup guide](README.md#set-up-on-the-thor).
+For installation on the Thor, follow the [in-app setup guide](README.md#installation).
 
 To build the player, use PowerShell 7, Python 3.11+, Git and JDK 21 on Windows. Run the commands from the directory containing the checkout. The scripts expect Android SDK 34 with Build Tools 34.0.0 and NDK 27.2.12479018 in `.tools/android-sdk` alongside `Frickbears3DS`. Put CMake and Ninja in `.tools/host-tools/cmake/data/bin`. Dependencies and native build outputs go in `build/frickbears3` beside the checkout.
 
