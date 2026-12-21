@@ -61,6 +61,7 @@ def main():
                 apk.write(t / so.name, "lib/arm64-v8a/" + so.name)
             for lic in (GM / "licenses").glob("*.txt"):
                 apk.write(lic, "assets/licenses/" + lic.name)
+            apk.write(ROOT / "gmrunner.ini", "assets/gmrunner.ini")
             apk.write(t / "classes.dex", "classes.dex")
         aligned = t / "aligned.apk"
         run(tools / "zipalign", "-f", "4", t / "base.apk", aligned)

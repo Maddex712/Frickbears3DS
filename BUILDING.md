@@ -1,17 +1,29 @@
 # Local setup
 
-Use PowerShell 7, Python 3.11+, Git and JDK 21 on Windows. Run the commands from the directory containing the checkout. The scripts expect Android SDK 34 with Build Tools 34.0.0 and NDK 27.2.12479018 in `.tools/android-sdk` alongside `Frickbears3DS`. Put CMake and Ninja in `.tools/host-tools/cmake/data/bin` and ADB in `.tools/platform-tools`. Dependencies and native build outputs go in `build/frickbears3` beside the checkout.
+For installation on the Thor, follow the [in-app setup guide](README.md#set-up-on-the-thor).
+
+To build the player, use PowerShell 7, Python 3.11+, Git and JDK 21 on Windows. Run the commands from the directory containing the checkout. The scripts expect Android SDK 34 with Build Tools 34.0.0 and NDK 27.2.12479018 in `.tools/android-sdk` alongside `Frickbears3DS`. Put CMake and Ninja in `.tools/host-tools/cmake/data/bin`. Dependencies and native build outputs go in `build/frickbears3` beside the checkout.
 
 ```powershell
 git clone https://github.com/Maddex712/Frickbears3DS.git
 ./Frickbears3DS/native.ps1
 python Frickbears3DS/build.py --sdk .tools/android-sdk
-python Frickbears3DS/install.py "$HOME/Downloads/frickbears3-4ld-v2.2.4.zip" --adb .tools/platform-tools/adb.exe
 ```
 
 The native build pins [gmRunner](https://github.com/KliffDesaix/gmrunner/tree/4094404046e5824584c8ba171024bc9d268697d8) and [SDL2](https://github.com/libsdl-org/SDL/tree/5d249570393f7a37e037abf22cd6012a4cc56a71). The patch connects room changes to the lower panel, keeps files local to this app, synchronizes the mouse cursor, handles lowercase external texture filenames, implements audio type queries and accepts decimal text as the left operand of subtraction. Keep gmRunner’s GPL and third-party licenses with the player. The APK includes the license texts under assets/licenses.
 
-Connect one Thor over ADB and download the full ZIP from [SpookyRick](https://gamejolt.com/games/frickbears3/930477). The installer checks its SHA-256 and the installed data.win. Updates preserve an existing game folder and its gmrunner.ini. The desktop ZIP stays separate from the build. Do not publish the game files, saves or logs.
+The output is `Frickbears3DS/out/Frickbears3DS-debug.apk`. The optional `install.py` script supports ADB deployment. The desktop ZIP stays separate from the build. Do not publish the game files, saves or logs.
+
+## Import checks
+
+From the checkout, run the following with JDK 21 and a local copy of the original game ZIP. The test uses a temporary directory.
+
+```powershell
+javac -encoding UTF-8 -d out/import-test app/GameImport.java tests/ImportCheck.java
+java -Xmx64m -cp out/import-test org.gmrunner.app.ImportCheck "$HOME/Downloads/frickbears3-4ld-v2.2.4.zip"
+```
+
+`tests/PickerTest.java` exercises the Android activity with Robolectric 4.14.1 and JUnit 4.13.2 on API 34. Supply the built APK as the Android resource APK and set the JVM property `fb3.zip` to the original ZIP path to include the full handoff to the game activity.
 
 ## PC checks
 
