@@ -2,11 +2,23 @@
 
 Play on the AYN Thor with the camera feed on the upper screen and a touchable floor plan below. Tap a camera to switch feeds, or lower the monitor to reach the doors, mask, flashlight and fan.
 
-## Setup
+**[Download the 0.2-test APK](https://github.com/Maddex712/Frickbears3DS/releases/download/v0.2-test/Frickbears3DS-debug.apk)** · [Release notes](https://github.com/Maddex712/Frickbears3DS/releases/tag/v0.2-test) · [Installer files](https://github.com/Maddex712/Frickbears3DS/archive/refs/tags/v0.2-test.zip)
 
-1. Download the original Windows 2.2.4 ZIP from [Five Nights at Frickbear’s 3 + Four Layers Down on Game Jolt](https://gamejolt.com/games/frickbears3/930477). Leave it zipped.
-2. Follow the [build and installation guide](BUILDING.md) to install the Android player and import the ZIP. The player uses [gmRunner](https://github.com/KliffDesaix/gmrunner) and SDL2. Game files are separate.
-3. Open **Frickbear’s 3 DS** on the upper screen. The game includes flashing lights, sudden loud sounds and jumpscares.
+## First install
+
+You need an AYN Thor running Android 11 or newer, a computer with Python 3.11 or newer, and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) with `adb` on your PATH. The APK contains the player only. This preview still needs hands-on testing on the Thor.
+
+1. Download the original Windows 2.2.4 ZIP from [Five Nights at Frickbear’s 3 + Four Layers Down on Game Jolt](https://gamejolt.com/games/frickbears3/930477). Leave the game ZIP intact.
+2. Extract the **installer files** linked above. In the folder containing `install.py`, create a folder named `out` and put `Frickbears3DS-debug.apk` inside it.
+3. Enable USB debugging on the Thor, connect it to the computer and approve the connection. Open a terminal in the folder containing `install.py` and run the following command with the path to your game ZIP.
+
+```sh
+python install.py "path/to/frickbears3-4ld-v2.2.4.zip"
+```
+
+The installer checks the game ZIP, installs the player and imports the game. Open **Frickbear’s 3 DS** on the upper screen. The game includes flashing lights, sudden loud sounds and jumpscares.
+
+The player uses [gmRunner](https://github.com/KliffDesaix/gmrunner) and SDL2. See the [developer guide](BUILDING.md) to build from source.
 
 ## Controls
 
